@@ -1406,6 +1406,79 @@ function BuildProxyToDeviceMap()
     return map
 end
 
+-- C4:GetDevices(), or nil if the project can't be read (yet)
+function GetProjectDevices()
+    local ok, devices = pcall(C4.GetDevices, C4)
+    if ok and type(devices) == "table" and next(devices) ~= nil then
+        return devices
+    end
+    return nil
+end
+
+-- Driver info -----------------------------------------------------------------------------------
+-- Every device's discovery config names the Control4 driver behind it, for people to look up. It
+-- goes in "model_id": Home Assistant refuses keys it doesn't know in "device".
+
+-- Filenames of the protocol drivers, by device ID and by proxy ID; false = the project names none.
+-- Read again for every discovery run, as a driver can be replaced.
+local gDriverFiles = {}
+
+function ForgetDriverFiles()
+    gDriverFiles = {}
+end
+
+-- The filename of the protocol driver behind a device or proxy, or nil if it isn't known
+function GetDriverFile(id)
+    id = tonumber(id)
+    if not id then
+        return nil
+    end
+    if gDriverFiles[id] == nil then
+        local devices = GetProjectDevices()
+        if not devices then
+            return nil
+        end
+        for knownID, driverFile in pairs(ReadDriverFiles(devices)) do
+            gDriverFiles[knownID] = driverFile
+        end
+        gDriverFiles[id] = gDriverFiles[id] or false
+    end
+    return gDriverFiles[id] or nil
+end
+
+function ReadDriverFiles(devices)
+    local driverFiles = {}
+    for id, info in pairs(devices) do
+        driverFiles[tonumber(id)] = GetProtocolDriverFile(info)
+    end
+    -- A proxy's own entry may name only the proxy's file: its device's driver is the one that counts
+    for deviceID, info in pairs(devices) do
+        for proxyID in pairs(type(info) == "table" and info.proxies or {}) do
+            local deviceDriverFile = driverFiles[tonumber(deviceID)]
+            driverFiles[tonumber(proxyID)] = deviceDriverFile or driverFiles[tonumber(proxyID)]
+        end
+    end
+    return driverFiles
+end
+
+-- A proxy's C4:GetDevices entry lists its protocol driver under "protocol"
+function GetProtocolDriverFile(info)
+    local _, protocol = next(type(info) == "table" and info.protocol or {})
+    return GetDriverFileName(protocol) or GetDriverFileName(info)
+end
+
+-- The driver filename in a C4:GetDevices entry, or nil
+function GetDriverFileName(info)
+    local fileName = type(info) == "table" and (info.driverFileName or info.driverFilename)
+    return type(fileName) == "string" and fileName or nil
+end
+
+-- The same as the end of a "device" object built as JSON text, or "" if the driver isn't known
+function DriverFileJSON(id)
+    local driverFile = GetDriverFile(id)
+    return driverFile and ',\n    "model_id": "' .. EscapeJSON(driverFile) .. '"' or ""
+end
+
 -- Get the monitored list for a device type
 function GetMonitoredList(deviceType)
     if deviceType == "LIGHT" then
@@ -1846,6 +1919,7 @@ function DiscoverAllDevices(deviceType)
     local list = GetMonitoredList(deviceType)
 
     Log("Auto-discovering " .. config.plural .. "...")
+    ForgetDriverFiles()
     if deviceType == "LIGHT" then
         RefreshLightV2Proxies()
     end
@@ -2785,14 +2859,14 @@ function PublishThermostatDiscovery(thermostatID)
     "identifiers": ["%s"],
     "name": "%s",
     "manufacturer": "Control4",
-    "model": "Aprilaire"
+    "model": "Aprilaire"%s
   }
 }]], objectID, DefaultEntityID("climate", objectID, thermostatID), uniqueID,
      stateTopic, stateTopic, tempCommandTopic,
      stateTopic, tempLowCommandTopic, stateTopic, tempHighCommandTopic,
      stateTopic, stateTopic, stateTopic, stateTopic,
      modeCommandTopic, fanModeCommandTopic,
-     uniqueID, EscapeJSON(deviceName))
+     uniqueID, EscapeJSON(deviceName), DriverFileJSON(thermostatID))
     discoveryPayload = WithAvailability(discoveryPayload)
 
     Log("Publishing thermostat auto-discovery for: " .. thermostatName)
@@ -2846,7 +2920,8 @@ function PublishThermostatButtonLEDDiscovery(thermostatID)
             identifiers = {"control4_thermostat_" .. thermostatID},
             name = thermostatName,
             manufacturer = "Control4",
-            model = "Thermostat V2"
+            model = "Thermostat V2",
+            model_id = GetDriverFile(thermostatID)
         }
     }
     AddAvailability(config)
@@ -3043,8 +3118,8 @@ function PublishContactSensorDiscovery(deviceID)
     "identifiers": ["%s"],
     "name": "%s",
     "manufacturer": "Control4",
-    "model": "Wireless Contact Sensor"
-  }]], deviceIdentifier, EscapeJSON(deviceName))
+    "model": "Wireless Contact Sensor"%s
+  }]], deviceIdentifier, EscapeJSON(deviceName), DriverFileJSON(deviceID))
 
     -- Publish discovery for each bound contact input (binary_sensor)
     for bindingID in pairs(deviceInfo.bindings) do
@@ -3769,7 +3844,8 @@ function PublishLightDiscovery(lightID)
             identifiers = {"control4_" .. lightID},
             name = lightName,
             manufacturer = "Control4",
-            model = caps and "Color Light" or (isDimmer and "Dimmer" or "Switch")
+            model = caps and "Color Light" or (isDimmer and "Dimmer" or "Switch"),
+            model_id = GetDriverFile(lightID)
         }
     }
     if caps and caps.minK then
@@ -3854,7 +3930,8 @@ function PublishSwitchDiscovery(switchID)
             identifiers = {"control4_" .. switchID},
             name = switchName,
             manufacturer = "Control4",
-            model = "Switch"
+            model = "Switch",
+            model_id = GetDriverFile(switchID)
         }
     }
 
@@ -3919,7 +3996,8 @@ function PublishOutletDiscovery(outletID)
             identifiers = {"control4_" .. outletID},
             name = outletName,
             manufacturer = "Control4",
-            model = "Outlet Switch"
+            model = "Outlet Switch",
+            model_id = GetDriverFile(outletID)
         }
     }
 
@@ -4009,7 +4087,8 @@ function PublishLEDDiscovery(deviceID, deviceType)
                 identifiers = {"control4_" .. deviceID},
                 name = deviceName,
                 manufacturer = "Control4",
-                model = deviceType == "LIGHT" and "Switch" or "Switch"
+                model = deviceType == "LIGHT" and "Switch" or "Switch",
+                model_id = GetDriverFile(deviceID)
             }
         }
 
@@ -4233,7 +4312,8 @@ function PublishDimmerAdvancedControlDiscovery(deviceID)
                 identifiers = {"control4_" .. deviceID},
                 name = dimmerName,
                 manufacturer = "Control4",
-                model = "Dimmer"
+                model = "Dimmer",
+                model_id = GetDriverFile(deviceID)
             }
         }
 
@@ -4323,7 +4403,8 @@ function PublishDeviceFlagDiscovery(deviceID, dimmerName, settings)
                     identifiers = {"control4_" .. deviceID},
                     name = dimmerName,
                     manufacturer = "Control4",
-                    model = "Dimmer"
+                    model = "Dimmer",
+                    model_id = GetDriverFile(deviceID)
                 }
             }
             PublishMQTT(topic, EncodeJSON(AddAvailability(config)), 1, true)
@@ -4402,7 +4483,8 @@ function PublishEnergyDiscovery(deviceID)
             device = {
                 identifiers = {"control4_" .. deviceID},
                 name = name,
-                manufacturer = "Control4"
+                manufacturer = "Control4",
+                model_id = GetDriverFile(deviceID)
             }
         }
         PublishMQTT(EnergySensorTopic(deviceID, sensor.suffix) .. "/config", EncodeJSON(AddAvailability(config)), 1, true)
@@ -4434,6 +4516,7 @@ function PublishAllDiscovery(auto, onComplete)
     end
 
     gDiscoveryInProgress = true
+    ForgetDriverFiles()
     Log("========================================")
     Log("Publishing auto-discovery for all devices...")
 
