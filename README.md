@@ -196,6 +196,7 @@ pip install lupa
 python tests/light_v2_test.py
 python tests/outlet_test.py
 python tests/bridge_test.py
+python tests/media_room_test.py
 ```
 
 The tests run on whatever Lua `lupa` ships (5.4 or 5.5), which is stricter than the controller's Lua 5.1 in places (`%d` with a fractional number is an error), so they also catch code that would break on a newer Lua.
