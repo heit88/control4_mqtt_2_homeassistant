@@ -90,6 +90,10 @@ After changing **Enable Advanced Dimmer Controls** or **Enable LED Color Control
 
 Topics follow Home Assistant's discovery layout, `homeassistant/<component>/control4_<deviceID>[_<setting>]/config`, with `/state` and `/set` next to each config. For example, a dimmer with device ID 887 uses `homeassistant/light/control4_887/set` for commands and `homeassistant/number/control4_887_auto_off_time/state` for its auto off time. Configs and states are retained, except media room states. The bridge's own status is `control4/bridge/status` (`online` / `offline`).
 
+### Driver info
+
+Each entity's config names the Control4 driver behind it, as `model_id` under `device`, for example `"model_id": "control4_philips_hue_light.c4z"`. Home Assistant shows it with the model on the device page. Media rooms have none, as a room isn't a driver.
+
 ## Outlets
 
 Outlets appear in Home Assistant as switches. **Auto-Discover All Devices** finds them by driver, across three generations of outlet driver:
@@ -196,6 +200,7 @@ pip install lupa
 python tests/light_v2_test.py
 python tests/outlet_test.py
 python tests/bridge_test.py
+python tests/driver_info_test.py
 ```
 
 The tests run on whatever Lua `lupa` ships (5.4 or 5.5), which is stricter than the controller's Lua 5.1 in places (`%d` with a fractional number is an error), so they also catch code that would break on a newer Lua.
