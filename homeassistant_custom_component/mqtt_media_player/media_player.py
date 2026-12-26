@@ -17,9 +17,15 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, CONF_UNIQUE_ID
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+from .const import DISCOVERY_TOPIC, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +34,7 @@ CONF_COMMAND_TOPIC = "command_topic"
 CONF_AVAILABILITY_TOPIC = "availability_topic"
 CONF_DEVICE = "device"
 
-PLATFORM_SCHEMA = vol.Schema(
+DISCOVERY_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): cv.string,
         vol.Required(CONF_STATE_TOPIC): mqtt.valid_subscribe_topic,
@@ -48,18 +54,61 @@ PLATFORM_SCHEMA = vol.Schema(
 )
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
+    entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up MQTT media player through configuration.yaml or discovery."""
-    if discovery_info is not None:
-        # MQTT Discovery
-        config = PLATFORM_SCHEMA(discovery_info)
+    """Add, update and remove media players as their discovery messages arrive."""
+    players: dict[str, MqttMediaPlayer] = entry.runtime_data
 
-    async_add_entities([MqttMediaPlayer(hass, config)])
+    @callback
+    def discovery_message_received(msg) -> None:
+        """Handle a discovery message. An empty one means the player was removed."""
+        known_player = players.get(msg.topic)
+
+        if not msg.payload:
+            if known_player:
+                del players[msg.topic]
+                remove_from_registries(hass, entry, known_player)
+            return
+
+        try:
+            config = DISCOVERY_SCHEMA(json.loads(msg.payload))
+        except (json.JSONDecodeError, vol.Invalid) as err:
+            _LOGGER.error("Invalid discovery message on %s: %s", msg.topic, err)
+            return
+
+        if known_player is None:
+            _LOGGER.info("Discovered media player: %s", config[CONF_NAME])
+            players[msg.topic] = MqttMediaPlayer(hass, config)
+            async_add_entities([players[msg.topic]])
+        elif known_player.discovery_config != config:
+            # Discovery messages are retained, so a reload reads the new ones
+            _LOGGER.info("Media player changed: %s", config[CONF_NAME])
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        await mqtt.async_subscribe(
+            hass, DISCOVERY_TOPIC, discovery_message_received, 0
+        )
+    )
+
+
+@callback
+def remove_from_registries(
+    hass: HomeAssistant, entry: ConfigEntry, player: "MqttMediaPlayer"
+) -> None:
+    """Remove a media player and its device from Home Assistant."""
+    device = player.device_entry
+    if player.registry_entry:
+        er.async_get(hass).async_remove(player.entity_id)
+    else:
+        hass.async_create_task(player.async_remove(force_remove=True))
+    if device:
+        dr.async_get(hass).async_update_device(
+            device.id, remove_config_entry_id=entry.entry_id
+        )
 
 
 class MqttMediaPlayer(MediaPlayerEntity):
@@ -68,6 +117,7 @@ class MqttMediaPlayer(MediaPlayerEntity):
     def __init__(self, hass: HomeAssistant, config: dict) -> None:
         """Initialize the MQTT media player."""
         self.hass = hass
+        self.discovery_config = config
         self._attr_name = config[CONF_NAME]
         self._attr_unique_id = config.get(CONF_UNIQUE_ID)
         self._state_topic = config[CONF_STATE_TOPIC]
@@ -76,13 +126,16 @@ class MqttMediaPlayer(MediaPlayerEntity):
 
         # Device info for grouping in HA
         device_config = config.get(CONF_DEVICE, {})
-        if device_config:
-            self._attr_device_info = {
-                "identifiers": set(device_config.get("identifiers", [])),
-                "name": device_config.get("name"),
-                "manufacturer": device_config.get("manufacturer"),
-                "model": device_config.get("model"),
-            }
+        if device_config.get("identifiers"):
+            self._attr_device_info = DeviceInfo(
+                identifiers={
+                    (DOMAIN, identifier)
+                    for identifier in device_config["identifiers"]
+                },
+                name=device_config.get("name"),
+                manufacturer=device_config.get("manufacturer"),
+                model=device_config.get("model"),
+            )
 
         # State attributes
         self._attr_state = MediaPlayerState.OFF
@@ -179,8 +232,13 @@ class MqttMediaPlayer(MediaPlayerEntity):
 
         # Subscribe to availability topic first if configured
         if self._availability_topic:
-            await mqtt.async_subscribe(
-                self.hass, self._availability_topic, availability_message_received, 1
+            self.async_on_remove(
+                await mqtt.async_subscribe(
+                    self.hass,
+                    self._availability_topic,
+                    availability_message_received,
+                    1,
+                )
             )
             _LOGGER.info(
                 "Subscribed to availability topic: %s", self._availability_topic
@@ -190,8 +248,10 @@ class MqttMediaPlayer(MediaPlayerEntity):
             self._attr_available = True
 
         # Subscribe to state topic
-        await mqtt.async_subscribe(
-            self.hass, self._state_topic, state_message_received, 1
+        self.async_on_remove(
+            await mqtt.async_subscribe(
+                self.hass, self._state_topic, state_message_received, 1
+            )
         )
         _LOGGER.info("Subscribed to state topic: %s", self._state_topic)
 

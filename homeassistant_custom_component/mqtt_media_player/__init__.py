@@ -1,69 +1,54 @@
 """MQTT Media Player custom component for Home Assistant.
 
 EXPERIMENTAL: this component is experimental and not fully reliable.
-
-Requires a `mqtt_media_player:` entry in configuration.yaml, as it has no config flow.
 """
-import json
-import logging
-
 from homeassistant.components import mqtt
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.discovery import async_load_platform
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 
-_LOGGER = logging.getLogger(__name__)
+from .const import DOMAIN
 
-DOMAIN = "mqtt_media_player"
-DISCOVERY_PREFIX = "homeassistant"
+PLATFORMS = [Platform.MEDIA_PLAYER]
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the MQTT Media Player component."""
+    """Turn a `mqtt_media_player:` line in configuration.yaml into a config entry.
 
-    @callback
-    async def async_discover(msg):
-        """Process discovery message."""
-        try:
-            # Parse JSON payload from MQTT message
-            payload_str = msg.payload
-            if isinstance(payload_str, bytes):
-                payload_str = payload_str.decode("utf-8")
-
-            if not payload_str:
-                _LOGGER.debug("Empty discovery payload, ignoring")
-                return
-
-            discovery_data = json.loads(payload_str)
-
-            _LOGGER.info("MQTT Media Player discovery received: %s", discovery_data.get("name", "unknown"))
-            _LOGGER.debug("Full discovery data: %s", discovery_data)
-
-            # Load the media_player platform with the discovery info
-            await async_load_platform(
-                hass,
-                "media_player",
-                DOMAIN,
-                discovery_data,
-                config,
+    Earlier versions were set up with that line. It can be removed afterwards.
+    """
+    if DOMAIN in config and not hass.config_entries.async_entries(DOMAIN):
+        hass.async_create_task(
+            hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": SOURCE_IMPORT}, data={}
             )
-        except json.JSONDecodeError as e:
-            _LOGGER.error("Failed to parse discovery JSON: %s", e)
-        except Exception as e:
-            _LOGGER.error("Error processing discovery message: %s", e)
-
-    # Subscribe to MQTT discovery topic for media_player
-    await mqtt.async_subscribe(
-        hass,
-        f"{DISCOVERY_PREFIX}/media_player/+/config",
-        async_discover,
-        0,
-    )
-
-    _LOGGER.info("MQTT Media Player component initialized and listening for discovery")
+        )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up MQTT Media Player from a config entry."""
+    if not await mqtt.async_wait_for_mqtt_client(hass):
+        raise ConfigEntryNotReady("The MQTT integration is not available")
+
+    # The current media players, by discovery topic
+    entry.runtime_data = {}
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a config entry."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Let the user delete devices that are no longer published over MQTT."""
+    return not any(
+        player.device_info and player.device_info["identifiers"] & device.identifiers
+        for player in entry.runtime_data.values()
+    )

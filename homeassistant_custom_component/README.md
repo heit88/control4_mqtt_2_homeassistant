@@ -28,14 +28,19 @@ Home Assistant's built-in MQTT integration supports auto-discovery for many plat
    ├── custom_components/
    │   └── mqtt_media_player/
    │       ├── __init__.py
+   │       ├── config_flow.py
+   │       ├── const.py
+   │       ├── diagnostics.py
    │       ├── manifest.json
-   │       └── media_player.py
+   │       ├── media_player.py
+   │       └── translations/
+   │           └── en.json
    └── configuration.yaml
    ```
 
-3. Add the component to `configuration.yaml` (see Configuration below)
+3. Restart Home Assistant
 
-4. Restart Home Assistant
+4. Add the integration (see Configuration below)
 
 ### Method 2: Using HACS (Future)
 
@@ -43,13 +48,11 @@ This component could be added to HACS for easier installation and updates.
 
 ## Configuration
 
-Add this line to `configuration.yaml`. The component has no config flow, so Home Assistant won't load it without this entry:
+In Home Assistant, go to Settings → Devices & Services → Add Integration and choose **MQTT Media Player**. There is nothing to fill in. The MQTT integration must be set up first.
 
-```yaml
-mqtt_media_player:
-```
+Entities are then created through MQTT auto-discovery, each with its own device. They are listed under the MQTT Media Player integration, not under MQTT.
 
-Entities are then created through MQTT auto-discovery.
+**Upgrading from a setup in `configuration.yaml`** (a `mqtt_media_player:` line)**:** replace the files and restart Home Assistant: the integration is added for you and existing entities are kept. You can then remove the line.
 
 Once installed:
 1. Install and configure the Control4 to Home Assistant MQTT Bridge driver
@@ -125,7 +128,7 @@ Commands are sent to the command topic in two formats:
 
 1. **Verify custom component is installed**
    - Check `config/custom_components/mqtt_media_player/` exists
-   - Check `mqtt_media_player:` is in `configuration.yaml`
+   - Check MQTT Media Player is listed in Settings → Devices & Services
    - Check Home Assistant logs for component loading errors
 
 2. **Check MQTT topics**
@@ -145,7 +148,10 @@ Commands are sent to the command topic in two formats:
          custom_components.mqtt_media_player: debug
      ```
 
-5. **Restart Home Assistant**
+5. **Download diagnostics**
+   - On the device's page, **Download diagnostics** gives the discovery message, topics and current state
+
+6. **Restart Home Assistant**
    - After installing the component
    - After publishing discovery messages
 
