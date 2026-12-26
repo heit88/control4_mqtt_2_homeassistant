@@ -98,8 +98,10 @@ Commands are sent to the command topic in two formats:
 - `true` - Mute audio
 - `false` - Unmute audio
 
-### JSON Commands (for transport controls)
+### JSON Commands
 ```json
+{"command": "volume_up"}         // Volume up by one Control4 step
+{"command": "volume_down"}       // Volume down by one Control4 step
 {"command": "media_play"}        // Play
 {"command": "media_pause"}       // Pause
 {"command": "media_stop"}        // Stop
@@ -112,7 +114,7 @@ Commands are sent to the command topic in two formats:
 ## Supported Features
 
 - Turn On/Off
-- Volume Control (0-100%)
+- Volume Control (0-100%), and volume up/down in Control4's own steps
 - Mute/Unmute
 - State Tracking (off/idle/playing/paused)
 - Transport Controls (Play/Pause/Stop)

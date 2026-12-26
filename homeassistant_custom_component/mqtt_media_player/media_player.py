@@ -95,6 +95,7 @@ class MqttMediaPlayer(MediaPlayerEntity):
             MediaPlayerEntityFeature.TURN_ON
             | MediaPlayerEntityFeature.TURN_OFF
             | MediaPlayerEntityFeature.VOLUME_SET
+            | MediaPlayerEntityFeature.VOLUME_STEP
             | MediaPlayerEntityFeature.VOLUME_MUTE
             | MediaPlayerEntityFeature.PLAY
             | MediaPlayerEntityFeature.PAUSE
@@ -229,6 +230,18 @@ class MqttMediaPlayer(MediaPlayerEntity):
             await mqtt.async_publish(
                 self.hass, self._command_topic, str(volume), 0, False
             )
+
+    async def async_volume_up(self) -> None:
+        """Turn the volume up by one Control4 step."""
+        if self._command_topic:
+            payload = json.dumps({"command": "volume_up"})
+            await mqtt.async_publish(self.hass, self._command_topic, payload, 0, False)
+
+    async def async_volume_down(self) -> None:
+        """Turn the volume down by one Control4 step."""
+        if self._command_topic:
+            payload = json.dumps({"command": "volume_down"})
+            await mqtt.async_publish(self.hass, self._command_topic, payload, 0, False)
 
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute the volume."""

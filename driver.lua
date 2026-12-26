@@ -5026,8 +5026,8 @@ function HandleMQTTCommand(topic, payload)
         else
             local volumeLevel = tonumber(payload)
             if volumeLevel then
-                -- Convert HA volume (0.0-1.0) to C4 volume (0-100)
-                local c4Volume = math.floor(volumeLevel * 100)
+                -- Convert HA volume (0.0-1.0) to the nearest C4 volume (0-100)
+                local c4Volume = math.floor(volumeLevel * 100 + 0.5)
                 Log("Setting volume for room " .. targetRoomID .. " to " .. c4Volume)
                 C4:SendToDevice(targetRoomID, "SET_VOLUME_LEVEL", {LEVEL = c4Volume})
             else
