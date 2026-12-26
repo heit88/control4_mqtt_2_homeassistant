@@ -1,0 +1,10 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT Media Player",
+        "description": "Add the media players that are published over MQTT, such as Control4 media rooms?"
+      }
+    }
+  }
+}
